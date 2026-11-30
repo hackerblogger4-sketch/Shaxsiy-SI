@@ -1,0 +1,25 @@
+{
+  "llm": {
+    "cli": "~/llama.cpp/build/bin/llama-cli",
+    "model": "~/models/qwen2.5-3b-instruct-q4_k_m.gguf",
+    "max_tokens": 512,
+    "temperature": 0.4,
+    "timeout": 180,
+    "context": 2048,
+    "chat_format": "qwen2.5-instruct-chatml"
+  },
+  "memory": {
+    "db": "storage/memory.sqlite3",
+    "top_k": 6
+  },
+  "security": {
+    "allow_shell": false,
+    "require_confirmation": true
+  },
+  "limits": {
+    "max_prompt_chars": 24000
+  },
+  "paths": {
+    "data_dir": "storage"
+  }
+}
