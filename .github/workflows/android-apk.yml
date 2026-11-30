@@ -22,10 +22,20 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Accept Android SDK licenses and install components
+      - name: Locate Android SDK manager
+        id: sdk
+        shell: bash
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/16.0/bin/sdkmanager" --install \
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $ANDROID_HOME/cmdline-tools"
+            exit 1
+          fi
+          echo "path=$SDKMANAGER" >> "$GITHUB_OUTPUT"
+      - name: Accept licenses and install Android components
+        run: |
+          yes | "${{ steps.sdk.outputs.path }}" --licenses || true
+          "${{ steps.sdk.outputs.path }}" --install \
             "platforms;android-35" \
             "build-tools;35.0.0" \
             "cmake;3.22.1" \
