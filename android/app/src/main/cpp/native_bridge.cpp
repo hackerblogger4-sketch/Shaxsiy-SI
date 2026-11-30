@@ -64,6 +64,7 @@ Java_com_jbk_lmm_NativeBridge_nativeLoadModel(JNIEnv * env, jobject, jstring pat
     auto ctx_params = llama_context_default_params();
     ctx_params.n_ctx = 2048;
     ctx_params.n_batch = 256;
+    ctx_params.n_ubatch = 256;
     const int hw = static_cast<int>(std::thread::hardware_concurrency());
     const int threads = std::max(2, std::min(6, hw > 0 ? hw : 4));
     ctx_params.n_threads = threads;
