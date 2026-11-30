@@ -25,7 +25,7 @@ jobs:
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "cmake;3.22.1" "ndk;27.2.12479018"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.9'
       - name: Build arm64 debug APK with Qwen llama.cpp runtime
         run: gradle -p android assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v4
