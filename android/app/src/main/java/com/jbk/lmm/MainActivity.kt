@@ -62,6 +62,16 @@ class MainActivity : Activity() {
             addView(answerView, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         setContentView(ScrollView(this).apply { addView(layout) })
+
+        val savedModel = File(filesDir, MODEL_FILE)
+        if (savedModel.isFile && savedModel.length() > 0L) {
+            statusView.text = "Oldin tanlangan Qwen GGUF yuklanmoqda…"
+            worker.execute {
+                val result = NativeBridge.nativeLoadModel(savedModel.absolutePath)
+                modelReady = result.startsWith("Qwen2.5")
+                runOnUiThread { statusView.text = result }
+            }
+        }
     }
 
     private fun chooseModel() {
