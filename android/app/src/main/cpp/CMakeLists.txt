@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(jbklmm LANGUAGES CXX)
+add_library(jbklmm SHARED native_bridge.cpp)
+find_library(android_log log)
+target_link_libraries(jbklmm ${android_log})
