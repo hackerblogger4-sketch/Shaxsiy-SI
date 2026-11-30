@@ -22,30 +22,32 @@ std::string from_jstring(JNIEnv * env, jstring value) {
     env->ReleaseStringUTFChars(value, chars);
     return result;
 }
-
 jstring to_jstring(JNIEnv * env, const std::string & value) {
     return env->NewStringUTF(value.c_str());
 }
-
 void unload_locked() {
     if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model) { llama_model_free(g_model); g_model = nullptr; }
 }
+bool process_token_chunk(llama_batch_ext * batch, const std::vector<llama_token> & tokens,
+                         size_t begin, size_t end, bool output_last) {
+    llama_batch_ext_clear(batch);
+    for (size_t i = begin; i < end; ++i) {
+        const int32_t idx = llama_batch_ext_add_token(batch, 0, tokens[i]);
+        if (idx < 0) return false;
+        const llama_pos pos = static_cast<llama_pos>(i);
+        if (!llama_batch_ext_set_pos(batch, idx, &pos)) return false;
+        if (output_last && i + 1 == end)
+            llama_batch_ext_set_output_logits(batch, idx, true);
+    }
+    return llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
 }
-
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_jbk_lmm_NativeBridge_status(JNIEnv * env, jobject) {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    return to_jstring(env, g_model && g_ctx
-        ? "Qwen GGUF yuklangan. Offline chat tayyor."
-        : "Model tanlanmagan. GGUF faylini tanlang.");
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_jbk_lmm_NativeBridge_nativeLoadModel(JNIEnv * env, jobject, jstring path_value) {
     std::lock_guard<std::mutex> lock(g_mutex);
     unload_locked();
-
     const std::string path = from_jstring(env, path_value);
     if (path.empty()) return to_jstring(env, "Model yo‘li bo‘sh.");
 
@@ -55,7 +57,7 @@ Java_com_jbk_lmm_NativeBridge_nativeLoadModel(JNIEnv * env, jobject, jstring pat
     }
 
     auto model_params = llama_model_default_params();
-    model_params.n_gpu_layers = 0; // CPU-first for broad Android compatibility.
+    model_params.n_gpu_layers = 0;
     g_model = llama_model_load_from_file(path.c_str(), model_params);
     if (!g_model) return to_jstring(env, "GGUF ochilmadi. Fayl to‘liq va xotira yetarli ekanini tekshiring.");
 
@@ -67,7 +69,6 @@ Java_com_jbk_lmm_NativeBridge_nativeLoadModel(JNIEnv * env, jobject, jstring pat
     ctx_params.n_threads = threads;
     ctx_params.n_threads_batch = threads;
     g_ctx = llama_init_from_model(g_model, ctx_params);
-
     if (!g_ctx) {
         llama_model_free(g_model);
         g_model = nullptr;
@@ -80,14 +81,12 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_jbk_lmm_NativeBridge_nativeGenerate(JNIEnv * env, jobject, jstring user_value) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_model || !g_ctx) return to_jstring(env, "Avval GGUF modelini yuklang.");
-
     const std::string user = from_jstring(env, user_value);
     if (user.empty()) return to_jstring(env, "Xabar bo‘sh.");
 
-    // Qwen2.5-Instruct ChatML conversation format.
+    // Qwen2.5-Instruct ChatML format.
     const std::string prompt =
-        "<|im_start|>system\n"
-        "Sen JBK LMM yordamchisisan. O‘zbek tilida aniq, foydali va xolis javob ber. "
+        "<|im_start|>system\nSen JBK LMM yordamchisisan. O‘zbek tilida aniq, foydali va xolis javob ber. "
         "Bilmagan narsangni taxmin qilma.<|im_end|>\n"
         "<|im_start|>user\n" + user + "<|im_end|>\n"
         "<|im_start|>assistant\n";
@@ -104,24 +103,22 @@ Java_com_jbk_lmm_NativeBridge_nativeGenerate(JNIEnv * env, jobject, jstring user
     }
     if (count <= 0) return to_jstring(env, "Prompt tokenlarga ajratilmadi.");
     tokens.resize(static_cast<size_t>(count));
-
-    if (tokens.size() + 256 >= llama_n_ctx(g_ctx))
+    const uint32_t context_size = llama_n_ctx(g_ctx);
+    if (tokens.size() + 256 >= context_size)
         return to_jstring(env, "Xabar juda uzun. Qisqaroq matn yuboring.");
 
     llama_batch_ext * batch = llama_batch_ext_init(g_ctx);
     if (!batch) return to_jstring(env, "Inference batch yaratilmadi.");
 
-    int32_t result_code = 0;
-    for (const llama_token token : tokens) {
-        if (llama_batch_ext_add_token(batch, 0, token) < 0) {
-            result_code = -1;
+    bool ok = true;
+    for (size_t start = 0; start < tokens.size(); start += 256) {
+        const size_t end = std::min(tokens.size(), start + 256);
+        if (!process_token_chunk(batch, tokens, start, end, end == tokens.size())) {
+            ok = false;
             break;
         }
     }
-    if (result_code == 0)
-        result_code = llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch);
-    llama_batch_ext_clear(batch);
-    if (result_code != 0) {
+    if (!ok) {
         llama_batch_ext_free(batch);
         return to_jstring(env, "Promptni modelga uzatishda xato (decode).");
     }
@@ -134,6 +131,7 @@ Java_com_jbk_lmm_NativeBridge_nativeGenerate(JNIEnv * env, jobject, jstring user
 
     std::string answer;
     answer.reserve(2048);
+    llama_pos position = static_cast<llama_pos>(tokens.size());
     for (int i = 0; i < 256; ++i) {
         const llama_token token = llama_sampler_sample(sampler, g_ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
@@ -143,8 +141,11 @@ Java_com_jbk_lmm_NativeBridge_nativeGenerate(JNIEnv * env, jobject, jstring user
         if (piece_size > 0) answer.append(piece, static_cast<size_t>(piece_size));
 
         llama_batch_ext_clear(batch);
-        if (llama_batch_ext_add_token(batch, 0, token) < 0 ||
+        const int32_t idx = llama_batch_ext_add_token(batch, 0, token);
+        if (idx < 0 || !llama_batch_ext_set_pos(batch, idx, &position) ||
+            !llama_batch_ext_set_output_logits(batch, idx, true) ||
             llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) break;
+        ++position;
     }
 
     llama_sampler_free(sampler);
